@@ -1,0 +1,11 @@
+.git
+.github
+tests
+ansible
+.env
+datos
+__pycache__
+*.pyc
+compose.yaml
+Caddyfile
+README.md

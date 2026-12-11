@@ -1,0 +1,64 @@
+# /stacks/devsecops/compose.yaml  (sauron)
+name: devsecops
+
+services:
+  app:
+    image: ghcr.io/leinadesp/devsecops-flask:latest
+    build: .
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [front, back]
+
+  db:
+    image: mariadb:11.4
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: ${DB_NAME}
+      MARIADB_USER: ${DB_USER}
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - /stacks/devsecops/datos/db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      retries: 10
+    networks: [back]
+
+  # Adminer solo en localhost: se entra por túnel SSH (ssh -L 8082:127.0.0.1:8082)
+  adminer:
+    image: adminer:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8082:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: db
+    networks: [back]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - /stacks/devsecops/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /stacks/devsecops/datos/caddy_data:/data
+      - /stacks/devsecops/datos/caddy_config:/config
+    networks: [front]
+
+networks:
+  front:
+  back:

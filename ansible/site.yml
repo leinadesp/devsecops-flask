@@ -1,0 +1,91 @@
+# Endurecimiento reproducible de sauron (Debian 13)
+# Uso en el propio VPS:  ansible-playbook -i localhost, -c local site.yml
+- name: Bastionado de sauron
+  hosts: all
+  become: true
+  vars:
+    deploy_user: deploy
+    deploy_pubkey: "{{ lookup('file', 'deploy_gha.pub') }}"
+  tasks:
+    - name: Paquetes base y fail2ban
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, git, fail2ban]
+        update_cache: true
+
+    - name: Comprobar si Docker ya está instalado
+      ansible.builtin.stat:
+        path: /usr/bin/docker
+      register: docker_bin
+
+    - name: Instalar Docker + Compose (repo oficial) si falta
+      when: not docker_bin.stat.exists
+      block:
+        - ansible.builtin.get_url:
+            url: https://download.docker.com/linux/debian/gpg
+            dest: /etc/apt/keyrings/docker.asc
+            mode: "0644"
+        - ansible.builtin.apt_repository:
+            repo: "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian {{ ansible_distribution_release }} stable"
+            filename: docker
+        - ansible.builtin.apt:
+            name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]
+
+    - name: Docker activo
+      ansible.builtin.service: {name: docker, state: started, enabled: true}
+
+    - name: Usuario de despliegue (grupo docker, sin contraseña)
+      ansible.builtin.user:
+        name: "{{ deploy_user }}"
+        groups: docker
+        append: true
+        shell: /bin/bash
+        password: "!"
+
+    - name: Clave pública de GitHub Actions
+      ansible.posix.authorized_key:
+        user: "{{ deploy_user }}"
+        key: "{{ deploy_pubkey }}"
+
+    - name: Carpeta del stack
+      ansible.builtin.file: {path: /stacks/devsecops, state: directory, owner: "{{ deploy_user }}", mode: "0750"}
+
+    - name: sysctl de red endurecido (ip_forward se mantiene por Docker)
+      ansible.posix.sysctl:
+        name: "{{ item.k }}"
+        value: "{{ item.v }}"
+        sysctl_file: /etc/sysctl.d/99-hardening.conf
+        reload: true
+      loop:
+        - {k: net.ipv4.tcp_syncookies, v: "1"}
+        - {k: net.ipv4.conf.all.rp_filter, v: "1"}
+        - {k: net.ipv4.conf.all.accept_redirects, v: "0"}
+        - {k: net.ipv4.conf.all.send_redirects, v: "0"}
+        - {k: net.ipv4.conf.all.accept_source_route, v: "0"}
+        - {k: net.ipv4.conf.all.log_martians, v: "1"}
+        - {k: net.ipv4.icmp_echo_ignore_broadcasts, v: "1"}
+        - {k: kernel.kptr_restrict, v: "2"}
+        - {k: kernel.dmesg_restrict, v: "1"}
+
+    - name: SSH solo con clave (00- para que gane a otros ficheros .d)
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/00-hardening.conf
+        mode: "0644"
+        content: |
+          PermitRootLogin prohibit-password
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          MaxAuthTries 3
+          X11Forwarding no
+      notify: Recargar ssh
+
+    - name: fail2ban para sshd (journal)
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/jail.d/sshd.local
+        content: "[sshd]\nenabled = true\nbackend = systemd\n"
+      notify: Reiniciar fail2ban
+
+  handlers:
+    - name: Recargar ssh
+      ansible.builtin.shell: /usr/sbin/sshd -t && systemctl reload ssh
+    - name: Reiniciar fail2ban
+      ansible.builtin.service: {name: fail2ban, state: restarted}

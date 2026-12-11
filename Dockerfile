@@ -1,5 +1,5 @@
 # Imagen propia sobre Debian 13 (trixie) en versión slim
-FROM debian:trixie-slim
+FROM debian:latest
 
 LABEL org.opencontainers.image.source="https://github.com/leinadesp/devsecops-flask" \
       org.opencontainers.image.description="Flask DevSecOps - S&S Trixie"

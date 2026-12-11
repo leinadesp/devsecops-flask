@@ -5,7 +5,7 @@ import pymysql
 from flask import Flask, jsonify, render_template_string
 
 # Cambia este texto para la prueba en directo: commit + push a main y lo despliega el pipeline
-MENSAJE = "DevSecOps en sauron: desplegado con GitHub Actions"
+MENSAJE = "DevSecOps en sauron: cambio desplegado automáticamente"
 VERSION = os.getenv("APP_VERSION", "dev")
 
 PLANTILLA = """<!doctype html>
